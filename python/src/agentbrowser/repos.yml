@@ -5,9 +5,8 @@ default:
 
 # Browser repositories
 browsers:
-  # Official Agentbrowser releases
-  # Full build (with font bundle) first; it needs GITHUB_TOKEN. Public build is the fallback.
-  - repo: DataGeekMaster/agentbrowser-full, DataGeekMaster/agentbrowser
+  # Official Agentbrowser releases (full build with font bundle)
+  - repo: DataGeekMaster/agentbrowser
     name: Official
     pattern: "{name}-{version}-{build}-{os}.{arch}.zip"
     versions:

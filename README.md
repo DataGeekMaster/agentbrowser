@@ -14,11 +14,8 @@ pip install "agentbrowser[geoip] @ git+https://github.com/DataGeekMaster/agentbr
 agentbrowser fetch
 ```
 
-`agentbrowser fetch` mengunduh build browser dari halaman Releases repo ini. Build yang tersedia
-saat ini: **Windows x86_64**.
-
-Bundel font sidik jari tidak ikut dirilis karena sebagian font berlisensi proprietary. Browser
-memakai font sistem, dan untuk membaca halaman hal itu tidak berpengaruh.
+`agentbrowser fetch` mengunduh build browser lengkap (~1,3 GB, termasuk bundel font) dari halaman
+Releases repo ini tanpa memerlukan token GitHub. Build yang tersedia saat ini: **Windows x86_64**.
 
 ## Pakai: alat baca halaman (CLI)
 
