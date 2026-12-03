@@ -1,0 +1,36 @@
+# Mappings of sampled environment profiles to Agentbrowser config properties.
+#
+# Fonts, voices, and WebGL parameters are drawn from Agentbrowser's own
+# catalogs and WebGL module; doNotTrack and globalPrivacyControl are
+# handled directly in utils.launch_options.
+
+navigator:
+  # User-Agent version tokens are aligned with the running Agentbrowser Firefox release.
+  userAgent: navigator.userAgent
+  appVersion: navigator.appVersion
+  oscpu: navigator.oscpu
+  platform: navigator.platform
+  hardwareConcurrency: navigator.hardwareConcurrency
+  # Locale is handled separately via locale:*
+  maxTouchPoints: navigator.maxTouchPoints
+
+screen:
+  availLeft: screen.availLeft
+  availTop: screen.availTop
+  availWidth: screen.availWidth
+  availHeight: screen.availHeight
+  height: screen.height
+  width: screen.width
+  colorDepth: screen.colorDepth
+  pixelDepth: screen.pixelDepth
+
+window:
+  outerHeight: window.outerHeight
+  outerWidth: window.outerWidth
+  # innerWidth/innerHeight are intentionally omitted so Playwright viewport
+  # negotiations are governed cleanly by the container/layout size.
+  screenX: window.screenX
+  screenY: window.screenY
+
+headers:
+  accept-encoding: headers.Accept-Encoding

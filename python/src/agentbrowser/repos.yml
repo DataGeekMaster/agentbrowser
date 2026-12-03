@@ -1,0 +1,44 @@
+# Default configurations
+default:
+  browser: Official
+  geoip: MaxMind GeoLite2
+
+# Browser repositories
+browsers:
+  # Official Agentbrowser releases
+  # Full build (with font bundle) first; it needs GITHUB_TOKEN. Public build is the fallback.
+  - repo: DataGeekMaster/agentbrowser-full, DataGeekMaster/agentbrowser
+    name: Official
+    pattern: "{name}-{version}-{build}-{os}.{arch}.zip"
+    versions:
+      - python_library:
+          min: "0.5.0"
+          max: "1"
+        browser:
+          # Stable channel
+          stable:
+            min: "beta.19"
+            max: "1"
+          # Prerelease channel (including "alpha.*" builds) matches all versions
+
+# GeoIP database repositories
+#
+# Every URL points at the source's newest build, never a pinned one: the
+# launcher re-downloads once the build it has is a week old (see
+# needs_update() in geolocation.py), and tests/test_geoip_sources.py fails CI
+# and the release when a source stops publishing.
+#
+# `deprecated: true` sources still work when chosen by name, with a warning.
+geoip:
+  # GeoLite2 City via sapics/ip-location-db
+  - name: MaxMind GeoLite2
+    urls:
+      ipv4:
+        - https://github.com/sapics/ip-location-db/releases/download/latest/geolite2-city-ipv4.mmdb
+      ipv6:
+        - https://github.com/sapics/ip-location-db/releases/download/latest/geolite2-city-ipv6.mmdb
+    paths:
+      iso_code: country_code
+      longitude: longitude
+      latitude: latitude
+      timezone: timezone

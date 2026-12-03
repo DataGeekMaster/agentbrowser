@@ -1,0 +1,4 @@
+# Recorded from pythonlib by tests/golden-setup.ts on every test run.
+/profile/
+/launch/scenario-*.json
+/launch/host.json

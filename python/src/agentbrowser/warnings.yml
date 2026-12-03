@@ -1,0 +1,116 @@
+navigator: >-
+    Manual navigator overrides are not recommended unless required.
+    Device characteristics are configured automatically within Agentbrowser
+    based on the provided `os`.
+
+locale: >-
+    Use the `locale` parameter in Agentbrowser instead of setting locale keys manually.
+
+geolocation: >-
+    Prefer using the `geoip` parameter in Agentbrowser instead of configuring geolocation manually
+    so coordinates and timezone stay aligned with the active IP.
+    Pass `geoip=True` or a target IP (ex: geoip='123.45.67.89') to populate this data automatically.
+
+header-ua: >-
+    Prefer setting `os` or `profile` instead of overriding headers.User-Agent manually.
+
+viewport: >-
+    Manually setting screen & window properties is not recommended unless required.
+    Screen dimensions are sampled within Agentbrowser based on the provided constraints.
+
+custom_profile: >-
+    Passing a custom browser profile disables automatic parameter sampling.
+    Profiles are sampled automatically within Agentbrowser
+    based on the provided `os` and `screen` constraints.
+
+proxy_without_geoip: >-
+    When using a proxy, passing `geoip=True` is recommended so timezone and locale align with exit IP.
+
+ipv6_elsewhere: >-
+    This machine's IPv6 address resolves to a different region than the active IPv4 address,
+    so the browser restricts outbound connections to IPv4 and IPv6-only hosts will not load.
+    A VPN that tunnels only IPv4 is the usual cause. Use a proxy, or route IPv6 through the VPN as well.
+
+ff_version: >-
+    Overriding the declared Firefox version may disagree with engine behavior.
+    When an exact version is needed, match the installed Agentbrowser browser release.
+
+no_region: >-
+    No locale region was provided, so Agentbrowser selected a region matching the profile.
+    Pass an explicit region if your proxy or target site expects a specific locale.
+
+instant_animations: >-
+    instantAnimations makes every finite animation finish at once, so Playwright
+    never waits on one (getComputedTiming() reports a duration of 0).
+
+is_mobile: >-
+    Agentbrowser targets desktop browser profiles, so is_mobile cannot represent a
+    full mobile device cleanly and is ignored rather than enabling Responsive Design Mode.
+    Use has_touch, device_scale_factor and viewport for the layout options you need.
+
+block_webgl: >-
+    Disabling WebGL is not recommended because many interactive web applications depend on it.
+
+canvas_isolation: >-
+    Canvas readback protection is enabled for this rendering session.
+    Pass `canvas_isolation=False` to use direct host canvas readback.
+
+gpu_software_rendering: >-
+    The browser on the headless="virtual-gpu" display never rendered on the GPU, so it
+    renders canvas and WebGL in software rather than matching the configured GPU.
+    Pass `require_gpu=True` (the default) to fail the launch instead.
+
+block_images: >-
+    Blocking image requests may break layouts or trigger fallbacks on image-dependent sites.
+
+custom_fonts_only: >-
+    Disabling OS-specific bundled fonts alongside a target OS may leave page font fallback incomplete.
+
+disable_coop: >-
+    Disabling Cross-Origin-Opener-Policy (COOP) handling relaxes cross-origin process isolation.
+
+max_touch_points: >-
+    Setting navigator.maxTouchPoints manually configures desktop touch digitizer reporting.
+    A non-zero value enables `(any-pointer: coarse)` and TouchEvent/Touch interfaces while
+    leaving `(pointer: coarse)` false and `ontouchstart` disabled, matching a desktop touchscreen laptop.
+    Other profile dimensions such as screen size are not adjusted automatically.
+
+fallback: |-
+    {what} failed, so this profile uses {instead} instead.
+    A fallback value may not stay aligned with every setting in the active profile.
+
+    {report}
+
+geoip_deprecated: >-
+    The GeoIP source "{name}" is deprecated and will be removed in a future release.
+    "{default}" is the default and resolves locations more accurately.
+    Run `agentbrowser set --geoip` to switch, or stop passing `geoip_db`.
+
+geoip_frozen: >-
+    The newest "{name}" GeoIP database was built {days} days ago, so its source may have
+    stopped publishing and locations may be out of date. Please report this at
+    https://github.com/agentbrowser/agentbrowser/issues.
+
+audio_seed_removed: >-
+    `audio:seed` has been removed and is ignored. Audio output follows native Firefox
+    behavior for this CPU architecture.
+
+paced_input_remote: >-
+    `paced_input` runs on a remote browser. Each input step is a network round trip,
+    so network jitter lands between events. Run the driver next to the browser to avoid it.
+
+addon_not_bundled: >-
+    This Agentbrowser build has no {addon} addon at {path}, so it launches without it.
+    Browser releases bundle their default addons; an older release or an unpackaged build does not.
+    Install a current release with `agentbrowser fetch` (for a local build, `make stage-ubo`),
+    or list {addon} in exclude_addons to leave it out on purpose.
+
+caller_value_incoherent: >-
+    INCOHERENT CONFIG: config sets {keys}, which conflicts with other settings in this browser profile
+    ({detail}). Agentbrowser launches with the requested value, which may not align across APIs.
+    Omit {keys} from config to sample coherent values automatically.
+    suppress_warnings does not suppress this check.
+
+voices_unread: >-
+    This browser build cannot read voices:speechd, so a Linux profile reports no voices.
+    Run `agentbrowser set --release` for the paired build, or pass `voices` in config.

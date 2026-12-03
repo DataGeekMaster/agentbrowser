@@ -1,0 +1,763 @@
+diff --git a/dom/base/Navigator.cpp b/dom/base/Navigator.cpp
+index 90ecce9c96..62868d0cd2 100644
+--- a/dom/base/Navigator.cpp
++++ b/dom/base/Navigator.cpp
+@@ -754,30 +754,38 @@ bool Navigator::GlobalPrivacyControl() {
+ }
+ 
+ uint64_t Navigator::HardwareConcurrency() {
+-  // Agentbrowser: per-context hardware concurrency
+-  if (mWindow) {
+-    const uint32_t userContextId =
+-        SearchContextStore::UserContextId(mWindow);
+-    uint32_t stored = NavigatorManager::GetHardwareConcurrency(userContextId);
+-    if (stored > 0) {
+-      return static_cast<uint64_t>(stored);
++  // Agentbrowser: stock's work first, then the emulate (timing parity; see
++  // nsScreen::PixelDepth).
++  const uint64_t stock = [&]() -> uint64_t {
++    workerinternals::RuntimeService* rts =
++        workerinternals::RuntimeService::GetOrCreateService();
++    if (!rts) {
++      return 1;
+     }
+-  }
+-  // Agentbrowser: global config fallback
+-  if (auto value = SearchEnvConfig::GetUint64("navigator.hardwareConcurrency")) {
+-    return value.value();
+-  }
+-  workerinternals::RuntimeService* rts =
+-      workerinternals::RuntimeService::GetOrCreateService();
+-  if (!rts) {
+-    return 1;
+-  }
+ 
+-  return rts->ClampedHardwareConcurrency(
+-      nsGlobalWindowInner::Cast(mWindow)->ShouldResistFingerprinting(
+-          RFPTarget::NavigatorHWConcurrency),
+-      nsGlobalWindowInner::Cast(mWindow)->ShouldResistFingerprinting(
+-          RFPTarget::NavigatorHWConcurrencyTiered));
++    return rts->ClampedHardwareConcurrency(
++        nsGlobalWindowInner::Cast(mWindow)->ShouldResistFingerprinting(
++            RFPTarget::NavigatorHWConcurrency),
++        nsGlobalWindowInner::Cast(mWindow)->ShouldResistFingerprinting(
++            RFPTarget::NavigatorHWConcurrencyTiered));
++  }();
++  // Agentbrowser: per-context hardware concurrency, else the global config.
++  const uint64_t generation = SearchContextStore::Generation();
++  const uint32_t userContextId =
++      mWindow ? SearchContextStore::UserContextId(mWindow) : 0;
++  auto& cache = mCachedHardwareConcurrency;
++  if (cache.mGeneration != generation ||
++      cache.mUserContextId != userContextId) {
++    const uint32_t stored =
++        mWindow ? NavigatorManager::GetHardwareConcurrency(userContextId) : 0;
++    cache.mValue = stored > 0 ? stored
++                              : SearchEnvConfig::GetUint64(
++                                    "navigator.hardwareConcurrency")
++                                    .value_or(0);
++    cache.mUserContextId = userContextId;
++    cache.mGeneration = generation;
++  }
++  return cache.mValue ? cache.mValue : stock;
+ }
+ 
+ namespace {
+@@ -974,6 +982,48 @@ uint32_t Navigator::MaxTouchPoints(CallerType aCallerType) {
+   // primary pointer. See force-default-pointer.patch for the matching
+   // `any-pointer: coarse` half. Stock Firefox's baseline fingerprinting
+   // protection collapses the emulated count as it would the real one.
++  // Agentbrowser: stock's work first, then the emulate (timing parity; see
++  // nsScreen::PixelDepth).
++  bool detached = false;
++  const uint32_t stock = [&]() -> uint32_t {
++    nsIDocShell* docshell = GetDocShell();
++    BrowsingContext* bc = docshell ? docshell->GetBrowsingContext() : nullptr;
++
++    // Responsive Design Mode overrides the maxTouchPoints property when
++    // touch simulation is enabled.
++    if (bc && bc->Top()->InRDMPane()) {
++      return bc->Top()->GetMaxTouchPointsOverride();
++    }
++
++    // The maxTouchPoints is going to reveal the detail of users' hardware. So,
++    // we will emulate it into 0 if fingerprinting resistance is on.
++    if (aCallerType != CallerType::System &&
++        nsContentUtils::ShouldResistFingerprinting(GetDocShell(),
++                                                   RFPTarget::MaxTouchPoints)) {
++      return DEFAULT_MAX_TOUCH_POINTS;
++    }
++
++    nsCOMPtr<nsIWidget> widget =
++        widget::WidgetUtils::DOMWindowToWidget(mWindow->GetOuterWindow());
++
++    if (!widget) {
++      detached = true;
++      return 0;
++    }
++    uint32_t maxTouchPoints = widget->GetMaxTouchPoints();
++
++    if (aCallerType != CallerType::System &&
++        nsContentUtils::ShouldResistFingerprinting(
++            GetDocShell(), RFPTarget::MaxTouchPointsCollapse)) {
++      return nsRFPService::CollapseMaxTouchPoints(maxTouchPoints);
++    }
++    return maxTouchPoints;
++  }();
++  // A window with no widget (a removed iframe's) answers stock's 0, not the
++  // identity's count.
++  if (detached) {
++    return stock;
++  }
+   if (auto value = SearchEnvConfig::GetUint32("navigator.maxTouchPoints")) {
+     if (aCallerType != CallerType::System &&
+         nsContentUtils::ShouldResistFingerprinting(
+@@ -982,35 +1032,7 @@ uint32_t Navigator::MaxTouchPoints(CallerType aCallerType) {
+     }
+     return value.value();
+   }
+-  nsIDocShell* docshell = GetDocShell();
+-  BrowsingContext* bc = docshell ? docshell->GetBrowsingContext() : nullptr;
+-
+-  // Responsive Design Mode overrides the maxTouchPoints property when
+-  // touch simulation is enabled.
+-  if (bc && bc->Top()->InRDMPane()) {
+-    return bc->Top()->GetMaxTouchPointsOverride();
+-  }
+-
+-  // The maxTouchPoints is going to reveal the detail of users' hardware. So,
+-  // we will emulate it into 0 if fingerprinting resistance is on.
+-  if (aCallerType != CallerType::System &&
+-      nsContentUtils::ShouldResistFingerprinting(GetDocShell(),
+-                                                 RFPTarget::MaxTouchPoints)) {
+-    return SPOOFED_MAX_TOUCH_POINTS;
+-  }
+-
+-  nsCOMPtr<nsIWidget> widget =
+-      widget::WidgetUtils::DOMWindowToWidget(mWindow->GetOuterWindow());
+-
+-  NS_ENSURE_TRUE(widget, 0);
+-  uint32_t maxTouchPoints = widget->GetMaxTouchPoints();
+-
+-  if (aCallerType != CallerType::System &&
+-      nsContentUtils::ShouldResistFingerprinting(
+-          GetDocShell(), RFPTarget::MaxTouchPointsCollapse)) {
+-    return nsRFPService::CollapseMaxTouchPoints(maxTouchPoints);
+-  }
+-  return maxTouchPoints;
++  return stock;
+ }
+ 
+ //*****************************************************************************
+diff --git a/dom/base/Navigator.h b/dom/base/Navigator.h
+index 3ff67f4b54..0444fb191e 100644
+--- a/dom/base/Navigator.h
++++ b/dom/base/Navigator.h
+@@ -178,6 +178,15 @@ class Navigator final : public nsISupports, public nsWrapperCache {
+                   ErrorResult& aRv) const;
+   bool JavaEnabled() { return false; }
+   uint64_t HardwareConcurrency();
++  // Agentbrowser: the emulated hardwareConcurrency of this context, read once per
++  // SearchContextStore generation instead of on every call (timing
++  // parity; see nsScreen::GetConfiguredScreen). 0: none, stock's value applies.
++  struct CachedHardwareConcurrency {
++    uint64_t mGeneration = 0;
++    uint32_t mUserContextId = 0;
++    uint64_t mValue = 0;
++  };
++  CachedHardwareConcurrency mCachedHardwareConcurrency;
+   bool TaintEnabled() { return false; }
+ 
+   already_AddRefed<LegacyMozTCPSocket> MozTCPSocket();
+diff --git a/dom/base/NavigatorManager.cpp b/dom/base/NavigatorManager.cpp
+index b9f1dab9fa..879a3baf89 100644
+--- a/dom/base/NavigatorManager.cpp
++++ b/dom/base/NavigatorManager.cpp
+@@ -9,7 +9,8 @@ namespace dom {
+ SearchEnvConfig::TargetOS NavigatorManager::GetTargetOS(uint32_t aId) {
+   nsAutoString platform;
+   if (GetPlatform(aId, platform)) {
+-    return SearchEnvConfig::TargetOSFor(NS_ConvertUTF16toUTF8(platform).get());
++    return SearchEnvConfig::TargetOSFor(
++        std::u16string_view(platform.BeginReading(), platform.Length()));
+   }
+   return SearchEnvConfig::GetTargetOS();
+ }
+diff --git a/dom/base/SearchContextStore.cpp b/dom/base/SearchContextStore.cpp
+index eee0c0a0e8..1d34211115 100644
+--- a/dom/base/SearchContextStore.cpp
++++ b/dom/base/SearchContextStore.cpp
+@@ -55,6 +55,10 @@ static std::atomic<uint64_t> sGeneration{1};
+   sGeneration.fetch_add(1, std::memory_order_release);
+ }
+ 
++/* static */ uint64_t SearchContextStore::Generation() {
++  return sGeneration.load(std::memory_order_acquire);
++}
++
+ // Per-context getters are page-callable in a loop, and each read built its
+ // key with AppendPrintf, converted it to UTF-8 and took the cache lock (plus
+ // a pref lookup on a main-thread miss). Measured from script against stock
+diff --git a/dom/base/SearchContextStore.h b/dom/base/SearchContextStore.h
+index 715019b0dc..468760afad 100644
+--- a/dom/base/SearchContextStore.h
++++ b/dom/base/SearchContextStore.h
+@@ -56,6 +56,10 @@ class SearchContextStore {
+   // deleted name reachable on ARM64.
+   static void RemoveSetter(const char* aName);
+ 
++  // Bumped after every change to what the getters can answer. A value cached
++  // under an older generation must be read again; none is ever 0.
++  static uint64_t Generation();
++
+  private:
+   static nsCString MakePrefName(const nsAString& key);
+   static void SetPrefValue(const nsCString& prefName, const nsCString& value);
+diff --git a/dom/base/nsScreen.cpp b/dom/base/nsScreen.cpp
+index db1b834258..4f6f329e5c 100644
+--- a/dom/base/nsScreen.cpp
++++ b/dom/base/nsScreen.cpp
+@@ -5,6 +5,7 @@
+ #include "nsScreen.h"
+ 
+ #include "SearchEnvConfig.hpp"
++#include "NavigatorManager.h"
+ #include "ScreenDimensionManager.h"
+ 
+ #include "mozilla/GeckoBindings.h"
+@@ -12,7 +13,6 @@
+ #include "mozilla/dom/BrowsingContextBinding.h"
+ #include "mozilla/dom/Document.h"
+ #include "mozilla/dom/DocumentInlines.h"
+-#include "mozilla/dom/Navigator.h"
+ #include "mozilla/widget/ScreenManager.h"
+ #include "nsCOMPtr.h"
+ #include "nsDeviceContext.h"
+@@ -50,6 +50,22 @@ NS_IMPL_CYCLE_COLLECTION_INHERITED(nsScreen, DOMEventTargetHelper,
+                                    mScreenOrientation)
+ 
+ int32_t nsScreen::PixelDepth() {
++  // Agentbrowser: compute stock's answer first, then substitute the emulated one.
++  // Returning the emulate before doing stock's work made this getter several
++  // times faster than stock Firefox's (screen.width 18-24 ns vs 107 ns,
++  // screen.colorDepth 10-15 vs 93, maxTouchPoints 18 vs 81), a ratio a page
++  // can time against an untouched getter.
++  const int32_t stock = [&]() -> int32_t {
++    // Return 24 to prevent fingerprinting.
++    if (ShouldResistFingerprinting(RFPTarget::ScreenPixelDepth)) {
++      return 24;
++    }
++    nsDeviceContext* context = GetDeviceContext();
++    if (NS_WARN_IF(!context)) {
++      return 24;
++    }
++    return context->GetDepth();
++  }();
+   // Agentbrowser: per-context colour depth wins over the global config, so
+   // contexts in one process can differ.
+   if (uint32_t depth = 0; ScreenDimensionManager::GetColorDepth(
+@@ -60,15 +76,7 @@ int32_t nsScreen::PixelDepth() {
+     return value.value();
+   if (auto value = SearchEnvConfig::GetUint32("screen.pixelDepth"))
+     return value.value();
+-  // Return 24 to prevent fingerprinting.
+-  if (ShouldResistFingerprinting(RFPTarget::ScreenPixelDepth)) {
+-    return 24;
+-  }
+-  nsDeviceContext* context = GetDeviceContext();
+-  if (NS_WARN_IF(!context)) {
+-    return 24;
+-  }
+-  return context->GetDepth();
++  return stock;
+ }
+ 
+ nsPIDOMWindowOuter* nsScreen::GetOuter() const {
+@@ -82,47 +90,86 @@ nsDeviceContext* nsScreen::GetDeviceContext() const {
+   return nsLayoutUtils::GetDeviceContextForScreenInfo(GetOuter());
+ }
+ 
+-CSSIntRect nsScreen::GetRect() {
+-  // Agentbrowser: per-context size wins over the global config.
+-  if (uint32_t w = 0, h = 0; ScreenDimensionManager::GetDimensions(
+-          SearchContextStore::UserContextId(GetOwnerWindow()), w, h)) {
+-    return {0, 0, static_cast<int32_t>(w), static_cast<int32_t>(h)};
++// Agentbrowser: the emulated screen size, if any: the context's own, else the
++// global config's.
++static Maybe<CSSIntRect> ConfiguredScreenRect(uint32_t aUserContextId) {
++  if (uint32_t w = 0, h = 0;
++      ScreenDimensionManager::GetDimensions(aUserContextId, w, h)) {
++    return Some(CSSIntRect(0, 0, static_cast<int32_t>(w),
++                           static_cast<int32_t>(h)));
+   }
+-  // Agentbrowser: report the emulated screen size from the injected config.
+   if (auto width = SearchEnvConfig::GetInt32("screen.width"),
+       height = SearchEnvConfig::GetInt32("screen.height");
+       width && height) {
+-    return {0, 0, width.value(), height.value()};
++    return Some(CSSIntRect(0, 0, width.value(), height.value()));
+   }
+-  // Return window inner rect to prevent fingerprinting.
+-  if (ShouldResistFingerprinting(RFPTarget::ScreenRect)) {
+-    return GetTopWindowInnerRectForRFP();
++  return Nothing();
++}
++
++const nsScreen::ConfiguredScreen& nsScreen::GetConfiguredScreen() {
++  // The generation is read before the values, as SearchContextStore's own
++  // memo does: a write racing the reads leaves this stale by one generation,
++  // so the next call reads again.
++  const uint64_t generation = SearchContextStore::Generation();
++  const uint32_t userContextId =
++      SearchContextStore::UserContextId(GetOwnerWindow());
++  if (mConfiguredScreen.mGeneration != generation ||
++      mConfiguredScreen.mUserContextId != userContextId) {
++    mConfiguredScreen.mRect = ConfiguredScreenRect(userContextId);
++    mConfiguredScreen.mOS = NavigatorManager::GetTargetOS(userContextId);
++    mConfiguredScreen.mUserContextId = userContextId;
++    mConfiguredScreen.mGeneration = generation;
+   }
++  return mConfiguredScreen;
++}
+ 
+-  // Here we manipulate the value of aRect to represent the screen size,
+-  // if there is an override set with WebDriver BiDi or in RDM.
+-  if (nsPIDOMWindowInner* owner = GetOwnerWindow()) {
+-    if (Document* doc = owner->GetExtantDoc()) {
+-      Maybe<CSSIntSize> deviceSize =
+-          nsGlobalWindowOuter::GetRDMDeviceSize(*doc);
+-      if (deviceSize.isSome()) {
+-        const CSSIntSize& size = deviceSize.value();
+-        return {0, 0, size.width, size.height};
+-      }
++CSSIntRect nsScreen::GetRect() {
++  // Agentbrowser: stock's work first, then the emulate (timing parity; see
++  // nsScreen::PixelDepth).
++  bool detached = false;
++  const CSSIntRect stock = [&]() -> CSSIntRect {
++    // Return window inner rect to prevent fingerprinting.
++    if (ShouldResistFingerprinting(RFPTarget::ScreenRect)) {
++      return GetTopWindowInnerRectForRFP();
+     }
+ 
+-    if (BrowsingContext* bc = owner->GetBrowsingContext()) {
+-      if (auto size = bc->GetScreenAreaOverride()) {
+-        return {{}, *size};
++    // Here we manipulate the value of aRect to represent the screen size,
++    // if there is an override set with WebDriver BiDi or in RDM.
++    if (nsPIDOMWindowInner* owner = GetOwnerWindow()) {
++      if (Document* doc = owner->GetExtantDoc()) {
++        Maybe<CSSIntSize> deviceSize =
++            nsGlobalWindowOuter::GetRDMDeviceSize(*doc);
++        if (deviceSize.isSome()) {
++          const CSSIntSize& size = deviceSize.value();
++          return {0, 0, size.width, size.height};
++        }
++      }
++
++      if (BrowsingContext* bc = owner->GetBrowsingContext()) {
++        if (auto size = bc->GetScreenAreaOverride()) {
++          return {{}, *size};
++        }
+       }
+     }
+-  }
+ 
+-  nsDeviceContext* context = GetDeviceContext();
+-  if (NS_WARN_IF(!context)) {
+-    return {};
++    nsDeviceContext* context = GetDeviceContext();
++    if (NS_WARN_IF(!context)) {
++      detached = true;
++      return {};
++    }
++    return CSSIntRect::FromAppUnitsRounded(context->GetRect());
++  }();
++  // Agentbrowser: a screen whose window has no device context any more (its frame
++  // was removed or navigated away) is all zeros in stock; it has no screen to
++  // claim a size for.
++  if (detached) {
++    return stock;
++  }
++  // Agentbrowser: per-context size wins over the global config.
++  if (const auto& emulated = GetConfiguredScreen().mRect) {
++    return *emulated;
+   }
+-  return CSSIntRect::FromAppUnitsRounded(context->GetRect());
++  return stock;
+ }
+ 
+ CSSIntRect nsScreen::GetAvailRect() {
+@@ -131,81 +178,94 @@ CSSIntRect nsScreen::GetAvailRect() {
+   // must not bypass it.
+   const bool availFromResolution =
+       ShouldResistFingerprinting(RFPTarget::ScreenAvailToResolution);
+-  // Agentbrowser: the per-context API sets one size, so the available rect is the
+-  // whole screen. That matches the generated fingerprints, whose availWidth /
+-  // availHeight equal width / height, and keeps availWidth <= width true.
+-  if (uint32_t w = 0, h = 0;
+-      !availFromResolution &&
+-      ScreenDimensionManager::GetDimensions(
+-          SearchContextStore::UserContextId(GetOwnerWindow()), w, h)) {
+-    return {0, 0, static_cast<int32_t>(w), static_cast<int32_t>(h)};
+-  }
+-  // Agentbrowser: report the emulated available screen rect from the injected
+-  // config.
+-  auto rect = SearchEnvConfig::GetRect("screen.availLeft", "screen.availTop",
+-                                  "screen.availWidth", "screen.availHeight");
+-  if (rect.has_value() && !availFromResolution) {
+-    auto values = rect.value();
+-    return {values[0], values[1], values[2], values[3]};
+-  }
+-  // Return window inner rect to prevent fingerprinting.
+-  if (ShouldResistFingerprinting(RFPTarget::ScreenAvailRect)) {
+-    return GetTopWindowInnerRectForRFP();
+-  }
++  bool detached = false;
++  // Agentbrowser: stock's work first, then the emulate (timing parity; see
++  // nsScreen::PixelDepth).
++  const CSSIntRect stock = [&]() -> CSSIntRect {
++    // Return window inner rect to prevent fingerprinting.
++    if (ShouldResistFingerprinting(RFPTarget::ScreenAvailRect)) {
++      return GetTopWindowInnerRectForRFP();
++    }
+ 
+-  // Check for overrides set by WebDriver BiDi or RDM before applying
+-  // fingerprinting protection. This allows developer tools to simulate
+-  // specific device dimensions for testing purposes.
+-  if (nsPIDOMWindowInner* owner = GetOwnerWindow()) {
+-    if (Document* doc = owner->GetExtantDoc()) {
+-      Maybe<CSSIntSize> deviceSize =
+-          nsGlobalWindowOuter::GetRDMDeviceSize(*doc);
+-      if (deviceSize.isSome()) {
+-        const CSSIntSize& size = deviceSize.value();
+-        return {0, 0, size.width, size.height};
++    // Check for overrides set by WebDriver BiDi or RDM before applying
++    // fingerprinting protection. This allows developer tools to simulate
++    // specific device dimensions for testing purposes.
++    if (nsPIDOMWindowInner* owner = GetOwnerWindow()) {
++      if (Document* doc = owner->GetExtantDoc()) {
++        Maybe<CSSIntSize> deviceSize =
++            nsGlobalWindowOuter::GetRDMDeviceSize(*doc);
++        if (deviceSize.isSome()) {
++          const CSSIntSize& size = deviceSize.value();
++          return {0, 0, size.width, size.height};
++        }
+       }
+-    }
+ 
+-    if (BrowsingContext* bc = owner->GetBrowsingContext()) {
+-      if (auto size = bc->GetScreenAreaOverride()) {
+-        return {{}, *size};
++      if (BrowsingContext* bc = owner->GetBrowsingContext()) {
++        if (auto size = bc->GetScreenAreaOverride()) {
++          return {{}, *size};
++        }
+       }
+     }
+-  }
+ 
+-  if (availFromResolution) {
+-    nsDeviceContext* context = GetDeviceContext();
+-    if (NS_WARN_IF(!context)) {
+-      return {};
+-    }
++    if (availFromResolution) {
++      nsDeviceContext* context = GetDeviceContext();
++      if (NS_WARN_IF(!context)) {
++        return {};
++      }
+ 
+-    if (nsPIDOMWindowInner* owner = GetOwnerWindow()) {
+-      if (Document* doc = owner->GetExtantDoc()) {
+-        AutoTArray<nsString, 1> params;
+-        params.AppendElement(
+-            u"https://support.mozilla.org/kb/firefox-protection-against-fingerprinting"_ns);
+-        doc->WarnOnceAbout(Document::eScreenFingerprintingProtection, false,
+-                           params);
++      if (nsPIDOMWindowInner* owner = GetOwnerWindow()) {
++        if (Document* doc = owner->GetExtantDoc()) {
++          AutoTArray<nsString, 1> params;
++          params.AppendElement(
++              u"https://support.mozilla.org/kb/firefox-protection-against-fingerprinting"_ns);
++          doc->WarnOnceAbout(Document::eScreenFingerprintingProtection, false,
++                             params);
++        }
+       }
++
++      // Agentbrowser: from the screen the page sees, for the OS it is told.
++      // Stock's own work here is context->GetRect(); a emulated size replaces
++      // its result. Calling GetRect() instead redid stock's whole screen.width
++      // getter on top, and asking Navigator for the platform built and
++      // converted a string, together about twice stock's availWidth (430 ns
++      // vs 176 ns on 156.0.1). Reading the size and the OS from the store on
++      // every call still cost enough for a slow CI runner to see about 2x
++      // (361 ns vs 178 ns on 158.0), so they come from GetConfiguredScreen().
++      const ConfiguredScreen& emulate = GetConfiguredScreen();
++      nsRect screenRect = context->GetRect();
++      if (emulate.mRect) {
++        screenRect = CSSPixel::ToAppUnits(*emulate.mRect);
++      }
++      return nsRFPService::GetSpoofedScreenAvailSize(
++          screenRect, context->GetFullZoom(), IsFullscreen(), emulate.mOS);
+     }
+ 
+-    // Agentbrowser: from the screen the page sees, for the platform it is told.
+-    nsAutoString platform;
+-    if (nsGlobalWindowInner* owner =
+-            nsGlobalWindowInner::Cast(GetOwnerWindow())) {
+-      owner->Navigator()->GetPlatform(platform, CallerType::NonSystem,
+-                                      IgnoreErrors());
++    nsDeviceContext* context = GetDeviceContext();
++    if (NS_WARN_IF(!context)) {
++      detached = true;
++      return {};
+     }
+-    return nsRFPService::GetSpoofedScreenAvailSize(
+-        CSSPixel::ToAppUnits(GetRect()), context->GetFullZoom(),
+-        IsFullscreen(), platform);
++    return CSSIntRect::FromAppUnitsRounded(context->GetClientRect());
++  }();
++  if (availFromResolution || detached) {
++    return stock;
+   }
+-
+-  nsDeviceContext* context = GetDeviceContext();
+-  if (NS_WARN_IF(!context)) {
+-    return {};
++  // Agentbrowser: the per-context API sets one size, so the available rect is the
++  // whole screen. That matches configured desktop profiles, whose availWidth /
++  // availHeight equal width / height, and keeps availWidth <= width true.
++  if (uint32_t w = 0, h = 0; ScreenDimensionManager::GetDimensions(
++          SearchContextStore::UserContextId(GetOwnerWindow()), w, h)) {
++    return {0, 0, static_cast<int32_t>(w), static_cast<int32_t>(h)};
++  }
++  // Agentbrowser: report the emulated available screen rect from the injected
++  // config.
++  auto rect = SearchEnvConfig::GetRect("screen.availLeft", "screen.availTop",
++                                  "screen.availWidth", "screen.availHeight");
++  if (rect.has_value()) {
++    auto values = rect.value();
++    return {values[0], values[1], values[2], values[3]};
+   }
+-  return CSSIntRect::FromAppUnitsRounded(context->GetClientRect());
++  return stock;
+ }
+ 
+ bool nsScreen::IsFullscreen() const {
+diff --git a/dom/base/nsScreen.h b/dom/base/nsScreen.h
+index 4614516ff0..173d604436 100644
+--- a/dom/base/nsScreen.h
++++ b/dom/base/nsScreen.h
+@@ -17,6 +17,10 @@ namespace mozilla {
+ enum class RFPTarget : uint64_t;
+ }
+ 
++namespace SearchEnvConfig {
++enum class TargetOS;
++}
++
+ // Script "screen" object
+ class nsScreen : public mozilla::DOMEventTargetHelper {
+  private:
+@@ -101,7 +105,19 @@ class nsScreen : public mozilla::DOMEventTargetHelper {
+ 
+   mozilla::dom::Document* TopContentDocumentInRDMPane() const;
+ 
++  // Agentbrowser: the emulated screen size and OS of this screen's context, read
++  // once per SearchContextStore generation instead of on every getter call
++  // (timing parity; see nsScreen::GetAvailRect).
++  struct ConfiguredScreen {
++    uint64_t mGeneration = 0;
++    uint32_t mUserContextId = 0;
++    mozilla::Maybe<mozilla::CSSIntRect> mRect;
++    SearchEnvConfig::TargetOS mOS{};
++  };
++  const ConfiguredScreen& GetConfiguredScreen();
++
+   RefPtr<mozilla::dom::ScreenOrientation> mScreenOrientation;
++  ConfiguredScreen mConfiguredScreen;
+ };
+ 
+ namespace mozilla::dom {
+diff --git a/dom/workers/WorkerNavigator.cpp b/dom/workers/WorkerNavigator.cpp
+index 1262c4a6b4..432152fb2f 100644
+--- a/dom/workers/WorkerNavigator.cpp
++++ b/dom/workers/WorkerNavigator.cpp
+@@ -114,9 +114,10 @@ JSObject* WorkerNavigator::WrapObject(JSContext* aCx,
+ }
+ 
+ bool WorkerNavigator::GlobalPrivacyControl() const {
+-  if (auto value = SearchEnvConfig::GetOptionalBool("navigator.globalPrivacyControl");
+-      value.has_value())
+-    return value.value();
++  // Agentbrowser: stock's work first, then the emulate, read once per process
++  // (timing parity; see nsScreen::PixelDepth).
++  static const std::optional<bool> sConfigured =
++      SearchEnvConfig::GetOptionalBool("navigator.globalPrivacyControl");
+   bool gpcStatus = StaticPrefs::privacy_globalprivacycontrol_enabled();
+   if (!gpcStatus) {
+     JSObject* jso = GetWrapper();
+@@ -127,7 +128,7 @@ bool WorkerNavigator::GlobalPrivacyControl() const {
+       }
+     }
+   }
+-  return gpcStatus;
++  return sConfigured.value_or(gpcStatus);
+ }
+ 
+ void WorkerNavigator::SetLanguages(const nsTArray<nsString>& aLanguages) {
+@@ -275,29 +276,37 @@ void WorkerNavigator::GetUserAgent(nsCString& aUserAgent,
+ }
+ 
+ uint64_t WorkerNavigator::HardwareConcurrency() const {
+-  // Agentbrowser: per-context hardware concurrency for workers
+-  {
++  // Agentbrowser: stock's work first, then the emulate (timing parity; see
++  // nsScreen::PixelDepth).
++  const uint64_t stock = [&]() -> uint64_t {
++    RuntimeService* rts = RuntimeService::GetService();
++    MOZ_ASSERT(rts);
++
++    WorkerPrivate* aWorkerPrivate = GetCurrentThreadWorkerPrivate();
++
++    return rts->ClampedHardwareConcurrency(
++        aWorkerPrivate->ShouldResistFingerprinting(
++            RFPTarget::NavigatorHWConcurrency),
++        aWorkerPrivate->ShouldResistFingerprinting(
++            RFPTarget::NavigatorHWConcurrencyTiered));
++  }();
++  // Agentbrowser: per-context hardware concurrency, else the global config.
++  // A worker's context never changes, so a current cache answers alone.
++  const uint64_t generation = SearchContextStore::Generation();
++  auto& cache = mCachedHardwareConcurrency;
++  if (cache.mGeneration != generation) {
+     WorkerPrivate* wp = GetCurrentThreadWorkerPrivate();
+-    if (wp) {
+-      uint32_t ucid = wp->GetOriginAttributes().mUserContextId;
+-      uint32_t stored = mozilla::dom::NavigatorManager::GetHardwareConcurrency(ucid);
+-      if (stored > 0) {
+-        return static_cast<uint64_t>(stored);
+-      }
+-    }
++    const uint32_t ucid = wp ? wp->GetOriginAttributes().mUserContextId : 0;
++    const uint32_t stored =
++        wp ? mozilla::dom::NavigatorManager::GetHardwareConcurrency(ucid) : 0;
++    cache.mValue = stored > 0 ? stored
++                              : SearchEnvConfig::GetUint64(
++                                    "navigator.hardwareConcurrency")
++                                    .value_or(0);
++    cache.mUserContextId = ucid;
++    cache.mGeneration = generation;
+   }
+-  if (auto value = SearchEnvConfig::GetUint64("navigator.hardwareConcurrency"))
+-    return value.value();
+-  RuntimeService* rts = RuntimeService::GetService();
+-  MOZ_ASSERT(rts);
+-
+-  WorkerPrivate* aWorkerPrivate = GetCurrentThreadWorkerPrivate();
+-
+-  return rts->ClampedHardwareConcurrency(
+-      aWorkerPrivate->ShouldResistFingerprinting(
+-          RFPTarget::NavigatorHWConcurrency),
+-      aWorkerPrivate->ShouldResistFingerprinting(
+-          RFPTarget::NavigatorHWConcurrencyTiered));
++  return cache.mValue ? cache.mValue : stock;
+ }
+ 
+ StorageManager* WorkerNavigator::Storage() {
+diff --git a/dom/workers/WorkerNavigator.h b/dom/workers/WorkerNavigator.h
+index a96a6bb290..ebab8e00e5 100644
+--- a/dom/workers/WorkerNavigator.h
++++ b/dom/workers/WorkerNavigator.h
+@@ -108,6 +108,15 @@ class WorkerNavigator final : public nsWrapperCache {
+   void SetLanguages(const nsTArray<nsString>& aLanguages);
+ 
+   uint64_t HardwareConcurrency() const;
++  // Agentbrowser: the emulated hardwareConcurrency of this context, read once per
++  // SearchContextStore generation instead of on every call (timing
++  // parity; see nsScreen::GetConfiguredScreen). 0: none, stock's value applies.
++  struct CachedHardwareConcurrency {
++    uint64_t mGeneration = 0;
++    uint32_t mUserContextId = 0;
++    uint64_t mValue = 0;
++  };
++  mutable CachedHardwareConcurrency mCachedHardwareConcurrency;
+ 
+   StorageManager* Storage();
+ 
+diff --git a/toolkit/components/resistfingerprinting/moz.build b/toolkit/components/resistfingerprinting/moz.build
+index a4bb89bd34..e4e3e161de 100644
+--- a/toolkit/components/resistfingerprinting/moz.build
++++ b/toolkit/components/resistfingerprinting/moz.build
+@@ -23,6 +23,7 @@ SOURCES += [
+ ]
+ 
+ LOCAL_INCLUDES += [
++    "/searchcfg",
+     "/gfx/thebes",
+ ]
+ 
+diff --git a/toolkit/components/resistfingerprinting/nsRFPService.cpp b/toolkit/components/resistfingerprinting/nsRFPService.cpp
+index c48bac2b05..93c024bac4 100644
+--- a/toolkit/components/resistfingerprinting/nsRFPService.cpp
++++ b/toolkit/components/resistfingerprinting/nsRFPService.cpp
+@@ -16,6 +16,7 @@
+ #include <mutex>
+ 
+ #include "MainThreadUtils.h"
++#include "SearchEnvConfig.hpp"
+ #include "ScopedNSSTypes.h"
+ 
+ #include "mozilla/AntiTrackingUtils.h"
+@@ -3210,9 +3211,17 @@ void nsRFPService::GetExemptedDomainsLowercase(nsCString& aExemptedDomains) {
+ CSSIntRect nsRFPService::GetSpoofedScreenAvailSize(const nsRect& aRect,
+                                                    float aScale,
+                                                    bool aIsFullscreen,
+-                                                   const nsAString& aPlatform) {
+-  const bool isWindows = StringBeginsWith(aPlatform, u"Win"_ns);
+-  const bool isMac = StringBeginsWith(aPlatform, u"Mac"_ns);
++                                                   SearchEnvConfig::TargetOS aOS) {
++  // With no OS configured, the host's, as stock.
++  if (aOS == SearchEnvConfig::TargetOS::None) {
++#ifdef XP_WIN
++    aOS = SearchEnvConfig::TargetOS::Windows;
++#elif defined(XP_MACOSX)
++    aOS = SearchEnvConfig::TargetOS::MacOS;
++#endif
++  }
++  const bool isWindows = aOS == SearchEnvConfig::TargetOS::Windows;
++  const bool isMac = aOS == SearchEnvConfig::TargetOS::MacOS;
+   // Linux, Android and other platforms have no offset.
+   int spoofedHeightOffset = aIsFullscreen ? 0
+                             : isWindows   ? 48
+diff --git a/toolkit/components/resistfingerprinting/nsRFPService.h b/toolkit/components/resistfingerprinting/nsRFPService.h
+index 9a50fdfc2b..b714e9810f 100644
+--- a/toolkit/components/resistfingerprinting/nsRFPService.h
++++ b/toolkit/components/resistfingerprinting/nsRFPService.h
+@@ -66,6 +66,10 @@
+ 
+ struct JSContext;
+ 
++namespace SearchEnvConfig {
++enum class TargetOS;
++}
++
+ class nsIChannel;
+ 
+ class nsICanvasRenderingContextInternal;
+@@ -600,11 +604,11 @@ class nsRFPService final : public nsIObserver, public nsIRFPService {
+   // Returns the value of privacy.resistFingerprinting.exemptedDomains pref
+   static void GetExemptedDomainsLowercase(nsCString& aExemptedDomains);
+ 
+-  // Agentbrowser: aPlatform is navigator.platform, which picks the OS whose
+-  // taskbar and menu bar are subtracted.
++  // Agentbrowser: aOS is the OS the page is told, whose taskbar and menu bar are
++  // subtracted.
+   static CSSIntRect GetSpoofedScreenAvailSize(const nsRect& aRect, float aScale,
+                                               bool aIsFullscreen,
+-                                              const nsAString& aPlatform);
++                                              SearchEnvConfig::TargetOS aOS);
+ 
+   static int64_t GetSpoofedStorageLimit();
+ 

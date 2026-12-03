@@ -1,0 +1,47 @@
+[build-system]
+requires = ["poetry-core>=1.0.0"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.poetry]
+name = "agentbrowser"
+version = "0.9.0"
+description = "Playwright launcher and CLI for Agentbrowser, a Firefox-based research browser"
+authors = ["DataGeekMaster"]
+classifiers = [
+    "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)",
+]
+
+[tool.poetry.dependencies]
+python = "^3.11"
+rich-click = "*"
+rich = "*"
+requests = "*"
+orjson = "*"
+backports-zstd = {version = "*", markers = "python_version < '3.14'"}
+indexed-zstd = "*"
+# Keep a ceiling. 1.61 added Juggler params the protocol schema had to learn
+# (viewport isMobile/screenSize, webp screenshots, webSocketFrame timestamps)
+# and every Playwright minor is free to change Juggler again, while
+# agentbrowser.server imports playwright._impl._driver -- a private API with no
+# compat guarantee. Bump deliberately, with a run of `make -C browser tests`.
+playwright = "<1.63"
+pyyaml = "*"
+platformdirs = "*"
+numpy = "*"
+ua_parser = "*"
+typing_extensions = "*"
+screeninfo = "*"
+language-tags = "*"
+pysocks = "*"
+inquirer = "*"
+maxminddb = {version = "*", optional = true}
+
+[tool.poetry.extras]
+geoip = ["maxminddb"]
+
+[tool.poetry.scripts]
+agentbrowser = "agentbrowser.__main__:cli"
+
+[tool.pytest.ini_options]
+# Test the in-tree package, whatever agentbrowser is installed.
+pythonpath = ["src"]

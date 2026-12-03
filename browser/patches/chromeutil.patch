@@ -1,0 +1,177 @@
+diff --git a/dom/base/ChromeUtils.cpp b/dom/base/ChromeUtils.cpp
+index dac837e733..c921614484 100644
+--- a/dom/base/ChromeUtils.cpp
++++ b/dom/base/ChromeUtils.cpp
+@@ -3,6 +3,7 @@
+  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+ 
+ #include "ChromeUtils.h"
++#include "SearchEnvConfig.hpp"
+ 
+ #include "JSOracleParent.h"
+ #include "NonSharedGlobalSyncModuleLoaderScope.h"
+@@ -2717,6 +2718,20 @@ bool ChromeUtils::IsDarkBackground(GlobalObject&, Element& aElement) {
+   return nsNativeTheme::IsDarkBackground(f);
+ }
+ 
++/* static */
++void ChromeUtils::AgentDebug(GlobalObject& aGlobal, const nsAString& aVarName) {
++  if (!SearchEnvConfig::GetBool("debug")) {
++    return;
++  }
++  NS_ConvertUTF16toUTF8 utf8VarName(aVarName);
++  printf_stderr("DEBUG: %s\n", utf8VarName.get());
++}
++
++/* static */
++bool ChromeUtils::IsAgentDebug(GlobalObject& aGlobal) {
++  return SearchEnvConfig::GetBool("debug");
++}
++
+ double ChromeUtils::DateNow(GlobalObject&) { return JS_Now() / 1000.0; }
+ 
+ /* static */
+@@ -2748,6 +2763,57 @@ void ChromeUtils::GetAllPossibleUtilityActorNames(GlobalObject& aGlobal,
+   }
+ }
+ 
++/* static */
++int32_t ChromeUtils::AgentGetInt(GlobalObject& aGlobal,
++                                 const nsAString& aVarName) {
++  NS_ConvertUTF16toUTF8 utf8VarName(aVarName);
++  if (auto value = SearchEnvConfig::GetInt32(utf8VarName.get())) {
++    return value.value();
++  }
++  return 0;
++}
++
++/* static */
++double ChromeUtils::AgentGetDouble(GlobalObject& aGlobal,
++                                   const nsAString& aVarName,
++                                   double aDefaultValue) {
++  NS_ConvertUTF16toUTF8 utf8VarName(aVarName);
++  if (auto value = SearchEnvConfig::GetDouble(utf8VarName.get())) {
++    return value.value();
++  }
++  return aDefaultValue;
++}
++
++/* static */
++bool ChromeUtils::AgentGetBool(GlobalObject& aGlobal, const nsAString& aVarName,
++                               bool aDefaultValue) {
++  NS_ConvertUTF16toUTF8 utf8VarName(aVarName);
++  return SearchEnvConfig::GetOptionalBool(utf8VarName.get()).value_or(aDefaultValue);
++}
++
++/* static */
++void ChromeUtils::AgentGetString(GlobalObject& aGlobal,
++                                 const nsAString& aVarName,
++                                 nsAString& aRetVal) {
++  NS_ConvertUTF16toUTF8 utf8VarName(aVarName);
++  if (auto value = SearchEnvConfig::GetString(utf8VarName.get())) {
++    aRetVal.Assign(NS_ConvertUTF8toUTF16(value.value()));
++  } else {
++    aRetVal.Truncate();
++  }
++}
++
++/* static */
++void ChromeUtils::AgentGetStringList(GlobalObject& aGlobal,
++                                     const nsAString& aVarName,
++                                     nsTArray<nsString>& aRetVal) {
++  NS_ConvertUTF16toUTF8 utf8VarName(aVarName);
++  aRetVal.Clear();
++  for (const auto& str : SearchEnvConfig::GetStringList(utf8VarName.get())) {
++    aRetVal.AppendElement(NS_ConvertUTF8toUTF16(str));
++  }
++}
++
+ /* static */
+ bool ChromeUtils::ShouldResistFingerprinting(
+     GlobalObject& aGlobal, JSRFPTarget aTarget,
+diff --git a/dom/base/ChromeUtils.h b/dom/base/ChromeUtils.h
+index 8226005acc..11b1a5dcdc 100644
+--- a/dom/base/ChromeUtils.h
++++ b/dom/base/ChromeUtils.h
+@@ -340,6 +340,10 @@ class ChromeUtils {
+ 
+   static bool IsDarkBackground(GlobalObject&, Element&);
+ 
++  static void AgentDebug(GlobalObject& aGlobal, const nsAString& aVarName);
++
++  static bool IsAgentDebug(GlobalObject& aGlobal);
++
+   static double DateNow(GlobalObject&);
+ 
+   static double Now(GlobalObject&);
+@@ -351,6 +355,20 @@ class ChromeUtils {
+   static void GetAllPossibleUtilityActorNames(GlobalObject& aGlobal,
+                                               nsTArray<nsCString>& aNames);
+ 
++  static int32_t AgentGetInt(GlobalObject& aGlobal, const nsAString& aVarName);
++
++  static double AgentGetDouble(GlobalObject& aGlobal, const nsAString& aVarName,
++                               double aDefaultValue);
++
++  static bool AgentGetBool(GlobalObject& aGlobal, const nsAString& aVarName,
++                            bool aDefaultValue);
++
++  static void AgentGetString(GlobalObject& aGlobal, const nsAString& aVarName,
++                             nsAString& aRetVal);
++
++  static void AgentGetStringList(GlobalObject& aGlobal, const nsAString& aVarName,
++                                 nsTArray<nsString>& aRetVal);
++
+   static bool ShouldResistFingerprinting(
+       GlobalObject& aGlobal, JSRFPTarget aTarget,
+       nsIRFPTargetSetIDL* aOverriddenFingerprintingSettings,
+diff --git a/dom/chrome-webidl/ChromeUtils.webidl b/dom/chrome-webidl/ChromeUtils.webidl
+index 7434ef25ae..abe36d4451 100644
+--- a/dom/chrome-webidl/ChromeUtils.webidl
++++ b/dom/chrome-webidl/ChromeUtils.webidl
+@@ -926,6 +926,13 @@ partial namespace ChromeUtils {
+    */
+   boolean isDarkBackground(Element element);
+ 
++  /**
++   * Agentbrowser debug commands
++   */
++  undefined agentDebug(DOMString varName);
++
++  boolean isAgentDebug();
++
+   /**
+    * Starts the JSOracle process for ORB JavaScript validation, if it hasn't started already.
+    */
+@@ -937,6 +944,31 @@ partial namespace ChromeUtils {
+   [ChromeOnly]
+   readonly attribute unsigned long aliveUtilityProcesses;
+ 
++  /**
++   * Get an int value from Agentbrowser SearchEnvConfig.
++   */
++  long agentGetInt(DOMString varName);
++
++  /**
++   * Get a double value from Agentbrowser SearchEnvConfig.
++   */
++  double agentGetDouble(DOMString varName, double defaultValue);
++
++  /**
++   * Get a bool value from Agentbrowser SearchEnvConfig.
++   */
++  boolean agentGetBool(DOMString varName, boolean defaultValue);
++
++  /**
++   * Get a string value from Agentbrowser SearchEnvConfig.
++   */
++  DOMString agentGetString(DOMString varName);
++
++  /**
++   * Get a list of strings from Agentbrowser SearchEnvConfig.
++   */
++  sequence<DOMString> agentGetStringList(DOMString varName);
++
+   /**
+    * Get a list of all possible Utility process Actor Names ; mostly useful to
+    * perform testing and ensure about:processes display is sound and misses no

@@ -1,0 +1,65 @@
+# Scope and thresholds for the compatibility check.
+#
+# Lives here, in the repository, because the compatibility check is a repo-wide test
+# that runs on every pull request; the auto-update harness (which is not part of
+# this repository) is just one of its callers. Its own policy file keeps the
+# things only that pipeline cares about -- baselines, regression waivers, which
+# gates are mandatory.
+#
+# Nothing in this file is secret. What is secret is the report the suite returns,
+# and that never leaves ci/run_compat_suite.py::redact() intact.
+
+schema: 1
+
+# Whether CI may run the compatibility check at all.
+#
+# While this is false the job is not scheduled, the credential never reached a
+# runner, and `ci/run_compat_suite.py` refused to run by hand. In score mode the
+# server aggregates checks into category counts (`score=1`) and posts counts
+# rather than per-check details, while `redact()` guarantees by failing closed
+# that nothing private enters a public artifact.
+#
+# What holds the line, in the order a check detail would have to get past:
+#   1. the run logs in as `guest`, which the suite middleware refuses the
+#      private-check bundle to -- and the gate confirms that from the suite's own
+#      /__auth/me before the browser opens, rather than assuming whoever set the
+#      secret picked the guest key rather than the private one
+#   2. the only URL this gate ever requests is `/?auto=1&score=1`, so the suite
+#      posts counts rather than a report
+#   3. `redact(require_score_mode=True)` fails the run outright if a full report
+#      arrives anyway, rather than folding it down and continuing
+#   4. only whitelisted keys reach the summary, asserted by an AST walk over
+#      every consumer in ci/tests/test_ci.py
+#
+# Set COMPAT_SUITE_USERNAME=ci when the score-only `ci` role is active. Until
+# then the job needs COMPAT_SUITE_AUTOMATION_KEY set on every repo whose CI runs it;
+# without it the job skips, which is the normal case for a fork PR.
+enabled: true
+
+url: https://compat.agentbrowser.invalid
+
+# Only gate on categories Agentbrowser actually claims to implement. A vector
+# outside this list is still measured and counted, but cannot fail a build --
+# failing one would mean gating on a promise nobody made.
+gated_categories:
+  - Identity
+  - Security
+  - JS Engine
+  - Display
+  - Locale
+  - Network
+
+# Measured and counted, never gated. Cross-OS rendering parity lives here:
+# Agentbrowser does not claim byte-identical emulation of another platform's
+# rasterizer, its audio stack, or its CPU timing signature.
+ungated_categories:
+  - Graphics
+  - Audio
+  - CPU
+
+# A run scoring below this fails, even with no regression against the baseline.
+min_pass_rate: 0.90
+
+# Grade boundaries, for the single letter that goes public.
+# (Defined in ci/run_compat_suite.py::grade; listed here for reference.)
+#   A+ >= 0.99   A >= 0.97   B >= 0.94   C >= 0.90   D >= 0.80   else F
