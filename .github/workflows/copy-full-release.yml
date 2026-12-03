@@ -1,0 +1,21 @@
+name: Copy Full Release Asset
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download 1.3 GB full asset from agentbrowser-full and upload to agentbrowser
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ASSET="agentbrowser-156.0.1-beta.36-win.x86_64.zip"
+          curl -fL -o "$ASSET" "https://github.com/DataGeekMaster/agentbrowser-full/releases/download/v156.0.1-beta.36/$ASSET"
+          ls -lh "$ASSET"
+          gh release upload v156.0.1-beta.36 "$ASSET" -R DataGeekMaster/agentbrowser --clobber
+          rm -f "$ASSET"
