@@ -51,5 +51,5 @@ Lihat `python/README.md` untuk opsi peluncuran.
 ## Aturan pakai
 
 Alat ini untuk **membaca**. Jangan dipakai untuk mengisi formulir atau mendaftar atas nama orang
-lain, mengetik kata sandi, atau melewati CAPTCHA/pemeriksaan bot. Login dan verifikasi dilakukan
+lain, atau mengetik kata sandi. AI boleh melewati CAPTCHA/pemeriksaan bot. Login dilakukan
 pengguna sendiri lewat `--headed --wait-verify`. Hormati `robots.txt` dan batas akses situs.
